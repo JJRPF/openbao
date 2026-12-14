@@ -69,7 +69,10 @@ owner_only() {
     local me
     me=$(powershell.exe -NoProfile -NonInteractive -Command '[System.Security.Principal.WindowsIdentity]::GetCurrent().Name' | tr -d '\r')
     while IFS='|' read -r who kind _inherited; do
-      [ "$kind" = Allow ] && [ "$(lower "$who")" != "$(lower "$me")" ] && { printf '%s\n' "$rules" >&2; fail "$path allows $who"; }
+      if [ "$kind" = Allow ] && [ "$(lower "$who")" != "$(lower "$me")" ]; then
+        printf '%s\n' "$rules" >&2
+        fail "$path allows $who"
+      fi
     done <<< "$rules"
   else
     local mode
