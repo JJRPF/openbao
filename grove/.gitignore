@@ -1,0 +1,2 @@
+# Upstream ignores *.hcl at the root; the Grove profile is made of them.
+!*.hcl
