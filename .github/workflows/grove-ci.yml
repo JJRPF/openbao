@@ -1,0 +1,88 @@
+# Grove fork: build bao for linux/amd64 and linux/arm64 on native runners,
+# run the Grove smoke test on each, and on a vX.Y.Z-grove.N tag attach the
+# binaries (with the Grove profile and checksums) to a GitHub release.
+#
+# Upstream's own workflows are disabled in this fork (gh workflow disable);
+# this is the only one that builds.
+name: Grove CI
+
+on:
+  push:
+    branches: [grove]
+    tags: ['v*-grove.*']
+  pull_request:
+    branches: [grove]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # build.sh reads the upstream release tag
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache: true
+      - name: Release number
+        id: rel
+        run: |
+          n=0
+          if [[ "$GITHUB_REF" == refs/tags/v*-grove.* ]]; then n=${GITHUB_REF##*-grove.}; fi
+          echo "n=$n" >> "$GITHUB_OUTPUT"
+      - name: Build
+        env:
+          GROVE_RELEASE: ${{ steps.rel.outputs.n }}
+          GOARCH: ${{ matrix.arch }}
+        run: grove/scripts/build.sh dist
+      - name: Smoke test
+        run: grove/scripts/smoke-test.sh dist/bao-linux-${{ matrix.arch }}
+      - name: Package
+        run: |
+          name=bao-linux-${{ matrix.arch }}
+          mkdir -p pkg/$name
+          cp dist/$name pkg/$name/bao
+          cp LICENSE pkg/$name/
+          cp -r grove/config grove/README.md pkg/$name/
+          tar -C pkg -czf $name.tar.gz $name
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bao-linux-${{ matrix.arch }}
+          path: bao-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-grove.')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Checksums
+        working-directory: out
+        run: sha256sum *.tar.gz > SHA256SUMS
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag \
+            --title "OpenBao ${TAG%%-grove.*} for Grove (grove.${TAG##*-grove.})" \
+            --notes "Upstream OpenBao ${TAG%%-grove.*}, built without the web UI, with the Grove profile (grove/README.md). Check the download against SHA256SUMS." \
+            out/*.tar.gz out/SHA256SUMS

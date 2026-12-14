@@ -1,0 +1,60 @@
+# Grove fork: once a week, find upstream OpenBao's newest stable release
+# (vX.Y.Z, no pre-release) and, if grove does not have it yet, merge it into
+# a sync/vX.Y.Z branch, start Grove CI on it and open a PR into grove.
+# A merge conflict opens an issue instead. Nothing merges by itself.
+name: Grove upstream sync
+
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: grove
+          fetch-depth: 0
+      - name: Merge the newest upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/openbao/openbao.git
+          git fetch --no-tags upstream '+refs/tags/v*:refs/tags/upstream/v*'
+          latest=$(git tag -l 'upstream/v*' | sed 's|^upstream/||' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)
+          echo "newest upstream release: $latest"
+          if git merge-base --is-ancestor "upstream/$latest" HEAD; then
+            echo "grove already has $latest"; exit 0
+          fi
+          branch="sync/$latest"
+          if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then
+            echo "$branch is already open"; exit 0
+          fi
+          git switch -c "$branch"
+          if ! git merge --no-edit -m "Merge upstream OpenBao $latest into grove" "upstream/$latest"; then
+            git merge --abort
+            gh issue create -R "$GITHUB_REPOSITORY" \
+              --title "Upstream sync: $latest does not merge cleanly into grove" \
+              --body "The weekly sync could not merge OpenBao $latest into grove. Merge it by hand on a $branch branch and open a PR into grove."
+            exit 0
+          fi
+          # build.sh reads the release tag: make sure the fork has it.
+          git rev-parse -q --verify "refs/tags/$latest" > /dev/null || git tag "$latest" "upstream/$latest"
+          git push origin "$branch"
+          git ls-remote --exit-code --tags origin "refs/tags/$latest" > /dev/null || git push origin "refs/tags/$latest"
+          # A PR opened with GITHUB_TOKEN starts no workflows; dispatch CI.
+          gh workflow run grove-ci.yml -R "$GITHUB_REPOSITORY" --ref "$branch"
+          gh pr create -R "$GITHUB_REPOSITORY" --base grove --head "$branch" \
+            --title "Merge upstream OpenBao $latest" \
+            --body "Upstream release $latest, merged into grove by the weekly sync. Grove CI was dispatched on $branch: check it is green (build and smoke test on amd64 and arm64), read upstream's changelog for $latest, merge, then tag the merge \`$latest-grove.1\` to release it."

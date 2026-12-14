@@ -1,0 +1,50 @@
+# OpenBao server configuration for Grove (the bridge's vault).
+#
+# Rendered by the bridge into <bridge data dir>/vault/grove.hcl, with
+# @VAULT_DIR@ replaced by that directory's absolute path (created 0700) and
+# @USER@ / @GROUP@ by the bridge's own user and group. Nothing here
+# changes OpenBao's crypto or storage: it only picks the safe options.
+
+# No web UI and no TCP: the only way in is the Unix socket below,
+# readable only by the bridge's own user.
+ui = false
+
+# OpenBao applies socket_mode only when socket_user and socket_group are
+# set as well; set all three. The 0700 vault directory guards the socket
+# even where they are not.
+listener "unix" {
+  address      = "@VAULT_DIR@/bao.sock"
+  socket_mode  = "0600"
+  socket_user  = "@USER@"
+  socket_group = "@GROUP@"
+}
+
+# Single-node, durable, encrypted at rest by OpenBao's barrier. (The old
+# "file" backend is deprecated in OpenBao; PebbleDB is its single-server
+# replacement.)
+storage "pebbledb" {
+  path = "@VAULT_DIR@/data"
+}
+
+# The audit device is declared here, not through the API (OpenBao refuses
+# API-created audit devices unless unsafe_allow_api_audit_creation is set,
+# which Grove never sets). Request and response values are HMAC'd.
+audit "file" "grove" {
+  description = "Grove vault audit log"
+  options {
+    file_path = "@VAULT_DIR@/audit.log"
+    mode      = "0600"
+  }
+}
+
+# The bridge runs as an ordinary user without CAP_IPC_LOCK, and mlock does
+# not suit an embedded KV store's mapped files. Keep swap encrypted (zram
+# or an encrypted swap partition) on the machine instead.
+disable_mlock = true
+
+# Shamir is the default seal: one 1-of-1 unseal key, held by the phone
+# (behind biometrics) with a backup copy in the user's 1Password. No
+# auto-unseal: the vault stays sealed until an approval unseals it.
+
+log_level  = "info"
+log_format = "json"
