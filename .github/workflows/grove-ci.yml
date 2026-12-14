@@ -1,6 +1,7 @@
-# Grove fork: build bao for linux/amd64 and linux/arm64 on native runners,
-# run the Grove smoke test on each, and on a vX.Y.Z-grove.N tag attach the
-# binaries (with the Grove profile and checksums) to a GitHub release.
+# Grove fork: build bao for Linux, macOS and Windows (amd64 and arm64 each),
+# smoke-test every package on a native runner of its own OS and architecture,
+# and on a vX.Y.Z-grove.N tag attach the packages and their checksums to a
+# GitHub release.
 #
 # Upstream's own workflows are disabled in this fork (gh workflow disable);
 # this is the only one that builds.
@@ -19,15 +20,12 @@ permissions:
 
 jobs:
   build:
+    # Go cross-compiles every target (CGO off), so one OS builds them all.
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        target: [linux-amd64, linux-arm64, darwin-amd64, darwin-arm64, windows-amd64, windows-arm64]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -45,27 +43,78 @@ jobs:
       - name: Build
         env:
           GROVE_RELEASE: ${{ steps.rel.outputs.n }}
-          GOARCH: ${{ matrix.arch }}
-        run: grove/scripts/build.sh dist
-      - name: Smoke test
-        run: grove/scripts/smoke-test.sh dist/bao-linux-${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: GOOS=${TARGET%-*} GOARCH=${TARGET#*-} grove/scripts/build.sh dist
       - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
         run: |
-          name=bao-linux-${{ matrix.arch }}
+          name=bao-$TARGET
           mkdir -p pkg/$name
-          cp dist/$name pkg/$name/bao
+          if [[ $TARGET == windows-* ]]; then exe=bao.exe; else exe=bao; fi
+          cp dist/$name* pkg/$name/$exe
           cp LICENSE pkg/$name/
           cp -r grove/config grove/README.md pkg/$name/
-          tar -C pkg -czf $name.tar.gz $name
+          if [[ $TARGET == windows-* ]]; then
+            (cd pkg && zip -qr ../$name.zip $name)
+          else
+            tar -C pkg -czf $name.tar.gz $name
+          fi
       - uses: actions/upload-artifact@v4
         with:
-          name: bao-linux-${{ matrix.arch }}
-          path: bao-linux-${{ matrix.arch }}.tar.gz
+          name: bao-${{ matrix.target }}
+          path: bao-${{ matrix.target }}.*
           if-no-files-found: error
+
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-amd64, runner: ubuntu-24.04 }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm }
+          - { target: darwin-amd64, runner: macos-15-intel }
+          - { target: darwin-arm64, runner: macos-15 }
+          - { target: windows-amd64, runner: windows-latest }
+          - { target: windows-arm64, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash  # Git Bash on Windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bao-${{ matrix.target }}
+          path: pkg
+      - name: Unpack
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          cd pkg
+          if [[ $TARGET == windows-* ]]; then unzip -q bao-$TARGET.zip; else tar xzf bao-$TARGET.tar.gz; fi
+          ls -l bao-$TARGET
+          bao-$TARGET/bao version
+      - name: jq
+        run: |
+          command -v jq && exit 0
+          # Not on every image (Windows on Arm): the jq release binary.
+          mkdir -p "$RUNNER_TEMP/bin"
+          curl -fsSL -o "$RUNNER_TEMP/bin/jq.exe" https://github.com/jqlang/jq/releases/download/jq-1.7.1/jq-windows-amd64.exe
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Smoke test
+        env:
+          TMPDIR: ${{ runner.temp }}  # short enough for a socket path on every OS
+        run: grove/scripts/smoke-test.sh pkg/bao-${{ matrix.target }}/bao "$RUNNER_TEMP/vault-smoke"
+      - name: Windows supervision and socket access
+        if: startsWith(matrix.target, 'windows-')
+        shell: pwsh
+        run: grove/scripts/supervise-test.ps1 -Bao pkg/bao-${{ matrix.target }}/bao.exe -VaultDir "$env:RUNNER_TEMP/vault-smoke/vault"
 
   release:
     if: startsWith(github.ref, 'refs/tags/v') && contains(github.ref, '-grove.')
-    needs: build
+    needs: smoke
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -76,7 +125,7 @@ jobs:
           merge-multiple: true
       - name: Checksums
         working-directory: out
-        run: sha256sum *.tar.gz > SHA256SUMS
+        run: sha256sum *.tar.gz *.zip > SHA256SUMS
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -84,5 +133,5 @@ jobs:
         run: |
           gh release create "$TAG" -R "$GITHUB_REPOSITORY" --verify-tag \
             --title "OpenBao ${TAG%%-grove.*} for Grove (grove.${TAG##*-grove.})" \
-            --notes "Upstream OpenBao ${TAG%%-grove.*}, built without the web UI, with the Grove profile (grove/README.md). Check the download against SHA256SUMS." \
-            out/*.tar.gz out/SHA256SUMS
+            --notes "Upstream OpenBao ${TAG%%-grove.*}, built without the web UI, for Linux, macOS and Windows (amd64 and arm64), each smoke-tested on its own OS and architecture, with the Grove profile (grove/README.md). Check the download against SHA256SUMS." \
+            out/*.tar.gz out/*.zip out/SHA256SUMS
