@@ -1,22 +1,27 @@
 # OpenBao server configuration for Grove (the bridge's vault).
 #
 # Rendered by the bridge into <bridge data dir>/vault/grove.hcl, with
-# @VAULT_DIR@ replaced by that directory's absolute path (created 0700) and
-# @USER@ / @GROUP@ by the bridge's own user and group. Nothing here
-# changes OpenBao's crypto or storage: it only picks the safe options.
+# @VAULT_DIR@ replaced by that directory's absolute path (created 0700 on
+# Linux and macOS, owner-only by NTFS ACL on Windows; forward slashes on
+# Windows, C:/...) and @USER@ / @GROUP@ by the bridge's own user and group.
+# On Windows, drop every line ending in "# unix-only": Windows has no Unix
+# owners or modes, and the directory's ACL guards the socket instead.
+# Nothing here changes OpenBao's crypto or storage: it only picks the safe
+# options.
 
 # No web UI and no TCP: the only way in is the Unix socket below,
 # readable only by the bridge's own user.
 ui = false
 
 # OpenBao applies socket_mode only when socket_user and socket_group are
-# set as well; set all three. The 0700 vault directory guards the socket
-# even where they are not.
+# set as well; set all three. The vault directory's permissions guard the
+# socket even where they are not. (AF_UNIX works on Windows 10 1803 and
+# later, and Windows checks the socket file's ACL on connect.)
 listener "unix" {
   address      = "@VAULT_DIR@/bao.sock"
-  socket_mode  = "0600"
-  socket_user  = "@USER@"
-  socket_group = "@GROUP@"
+  socket_mode  = "0600"     # unix-only
+  socket_user  = "@USER@"   # unix-only
+  socket_group = "@GROUP@"  # unix-only
 }
 
 # Single-node, durable, encrypted at rest by OpenBao's barrier. (The old
@@ -37,10 +42,11 @@ audit "file" "grove" {
   }
 }
 
-# The bridge runs as an ordinary user without CAP_IPC_LOCK, and mlock does
-# not suit an embedded KV store's mapped files. Keep swap encrypted (zram
-# or an encrypted swap partition) on the machine instead.
-disable_mlock = true
+# No mlock: OpenBao removed mlock on every platform (2.0, GH-363), and
+# "disable_mlock" is obsolete, so it is not set. Vault memory can reach swap:
+# keep swap encrypted on the machine instead (zram or encrypted swap on
+# Linux; macOS always encrypts it; on Windows, BitLocker on the system drive
+# or an encrypted paging file). The vault runs only for seconds per request.
 
 # Shamir is the default seal: one 1-of-1 unseal key, held by the phone
 # (behind biometrics) with a backup copy in the user's 1Password. No
