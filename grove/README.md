@@ -1,7 +1,7 @@
 # OpenBao for Grove
 
 This is a fork of [OpenBao](https://github.com/openbao/openbao) (MPL-2.0) that the
-[Grove Bridge](https://github.com/JJRPF/grove-bridge) uses as its sealed secrets vault.
+[Grove Bridge](https://github.com/bareridge/grove) uses as its sealed secrets vault.
 Everything Grove-specific is in this `grove/` folder and two workflows,
 `.github/workflows/grove-ci.yml` and `grove-sync.yml`, on the `grove` branch.
 
