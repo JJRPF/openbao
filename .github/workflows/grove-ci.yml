@@ -93,7 +93,11 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           cd pkg
-          if [[ $TARGET == windows-* ]]; then unzip -q bao-$TARGET.zip; else tar xzf bao-$TARGET.tar.gz; fi
+          if [[ $TARGET == windows-* ]]; then
+            powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath bao-$TARGET.zip -DestinationPath ."
+          else
+            tar xzf bao-$TARGET.tar.gz
+          fi
           ls -l bao-$TARGET
           bao-$TARGET/bao version
       - name: jq
