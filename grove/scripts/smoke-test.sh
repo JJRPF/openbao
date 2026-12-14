@@ -94,7 +94,7 @@ render() {
   fi
 }
 render > "$VAULT_DIR/grove.hcl"
-grep -q '@' "$VAULT_DIR/grove.hcl" && fail "a placeholder is left in grove.hcl"
+sed 's/#.*//' "$VAULT_DIR/grove.hcl" | grep -q '@[A-Z_]*@' && fail "a placeholder is left in grove.hcl"
 
 # A minimal environment: the server logs the names of the variables it
 # inherits, and needs none of the caller's. (Windows programs need
