@@ -13,21 +13,24 @@ If Grove ever needs a code change, it goes upstream as a PR first.
 
 | File | What it is |
 | --- | --- |
-| `config/grove.hcl.tmpl` | The server configuration the bridge renders: Unix socket only (0600, in a 0700 directory), PebbleDB storage, a declared file audit device, no UI, Shamir seal. |
+| `config/grove.hcl.tmpl` | The server configuration the bridge renders: Unix socket only (0600 in a 0700 directory; on Windows, an owner-only NTFS ACL and the `# unix-only` lines dropped), PebbleDB storage, a declared file audit device, no UI, Shamir seal. |
 | `config/grove-bridge-policy.hcl` | The `grove-bridge` policy: KV v2 under `grove/` and `sys/seal`, nothing else. |
 | `scripts/build.sh` | Builds `bao` from this checkout without the web UI, versioned `X.Y.Z+grove.N`. |
-| `scripts/smoke-test.sh` | Runs a whole vault life on one binary with made-up values: init, setup, store, read, sealed after each, root token revoked, policy limits, no value in the audit log. |
+| `scripts/smoke-test.sh` | Runs a whole vault life on one binary with made-up values: init, setup, store, read, sealed after each and after a restart, root token revoked, policy limits, no value in the audit log, owner-only files; on Linux and macOS also the deadline that stops a vault whose parent died, and a restart after `kill -9`. Linux, macOS, Windows (Git Bash). |
+| `scripts/supervise-test.ps1` | Windows: a kill-on-close Job Object stops bao when the bridge dies, the vault restarts sealed, and a second local user is refused at the socket. |
 
 How the bridge runs the vault (setup, an approved operation, failure handling) is
 documented in grove-bridge's `docs/vault.md`.
 
 ## Builds and releases
 
-`Grove CI` builds `bao` for linux/amd64 and linux/arm64 on native GitHub runners and
-runs the smoke test on each, on every push and PR to `grove`. A tag `vX.Y.Z-grove.N`
-on `grove` also publishes a release with `bao-linux-amd64.tar.gz`,
-`bao-linux-arm64.tar.gz` (the binary, `LICENSE`, `config/` and this README) and
-`SHA256SUMS`. Nothing is built on the machines that run the vault.
+`Grove CI` cross-compiles `bao` for Linux, macOS (`darwin`) and Windows, amd64 and
+arm64 each, and runs the smoke test on a native GitHub runner of each OS and
+architecture, on every push and PR to `grove`. A tag `vX.Y.Z-grove.N` on `grove` also
+publishes a release: `bao-<os>-<arch>.tar.gz` (Linux, macOS) or `.zip` (Windows), each
+holding the binary, `LICENSE`, `config/` and this README, and `SHA256SUMS`. Nothing is
+built on the machines that run the vault. Upstream OpenBao publishes no Windows builds;
+these are upstream's code, unchanged, built for Windows.
 
 `X.Y.Z` is the upstream release, `N` counts Grove releases of it (a profile or build
 change on the same upstream release is `N+1`).
@@ -47,8 +50,11 @@ security advisories.
 
 ```sh
 grove/scripts/build.sh dist
-grove/scripts/smoke-test.sh dist/bao-linux-$(go env GOARCH)
+grove/scripts/smoke-test.sh dist/bao-$(go env GOOS)-$(go env GOARCH)
 ```
+
+On Windows, run it from Git Bash, then `pwsh grove/scripts/supervise-test.ps1 -Bao <bao.exe>
+-VaultDir <work dir>/vault` with the work directory you gave the smoke test.
 
 It needs `jq`, and writes only into a temporary directory (pass a second argument to
 choose it and keep it).
